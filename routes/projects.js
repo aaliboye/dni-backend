@@ -3,6 +3,17 @@ const router = express.Router();
 const Project = require('../models/Project');
 const multer = require('multer');
 const path = require('path');
+const crypto = require('crypto');
+const mongoose = require('mongoose');
+const { requireAdmin } = require('../lib/auth');
+
+const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
+
+// Valide l'id avant d'interroger MongoDB (évite des erreurs 500 sur un id mal formé).
+router.param('id', (req, res, next, id) => {
+  if (!isValidId(id)) return res.status(400).json({ error: 'Identifiant invalide' });
+  next();
+});
 
 // Configuration multer
 const storage = multer.diskStorage({
@@ -10,7 +21,9 @@ const storage = multer.diskStorage({
     cb(null, 'uploads/');
   },
   filename: (req, file, cb) => {
-    cb(null, Date.now() + '-' + file.originalname);
+    // Nom de fichier généré : on n'utilise jamais le nom fourni par le client.
+    const ext = path.extname(file.originalname).toLowerCase().replace(/[^a-z.]/g, '');
+    cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${ext}`);
   }
 });
 
@@ -35,7 +48,8 @@ router.get('/', async (req, res) => {
     const projects = await Project.find({ actif: true }).sort({ dateCreation: -1 });
     res.json(projects);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error('Erreur lors de la récupération des projets:', error);
+    res.status(500).json({ error: 'Erreur serveur' });
   }
 });
 
@@ -48,12 +62,13 @@ router.get('/:id', async (req, res) => {
     }
     res.json(project);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error(error);
+    res.status(500).json({ error: 'Erreur serveur' });
   }
 });
 
 // POST créer un projet
-router.post('/', upload.array('images', 5), async (req, res) => {
+router.post('/', requireAdmin, upload.array('images', 5), async (req, res) => {
   try {
     const { nom, description, objectifSolde, dateFin } = req.body;
 
@@ -65,7 +80,7 @@ router.post('/', upload.array('images', 5), async (req, res) => {
     const project = new Project({
       nom,
       description,
-      objectifSolde: Number(objectifSolde),
+      objectifSolde: objectifSolde !== undefined && objectifSolde !== '' ? Number(objectifSolde) : undefined,
       images,
       limit: false,
       dateFin: dateFin || null
@@ -79,17 +94,21 @@ router.post('/', upload.array('images', 5), async (req, res) => {
 });
 
 // PUT mettre à jour un projet
-router.put('/:id', upload.array('images', 5), async (req, res) => {
+router.put('/:id', requireAdmin, upload.array('images', 5), async (req, res) => {
   try {
     const { nom, description, objectifSolde, actif, dateFin } = req.body;
-    
-    const updateData = {
-      nom,
-      description,
-      objectifSolde: Number(objectifSolde),
-      actif: actif !== undefined ? actif === 'true' : undefined,
-      dateFin: dateFin || null
-    };
+
+    // Mise à jour partielle : on ne touche qu'aux champs réellement envoyés.
+    const updateData = {};
+    if (nom !== undefined) updateData.nom = nom;
+    if (description !== undefined) updateData.description = description;
+    if (objectifSolde !== undefined && objectifSolde !== '') {
+      const objectif = Number(objectifSolde);
+      if (!Number.isFinite(objectif)) return res.status(400).json({ error: 'Objectif invalide' });
+      updateData.objectifSolde = objectif;
+    }
+    if (actif !== undefined) updateData.actif = actif === true || actif === 'true';
+    if (dateFin !== undefined) updateData.dateFin = dateFin || null;
 
     if (req.files && req.files.length > 0) {
       updateData.images = req.files.map(file => ({
@@ -115,7 +134,7 @@ router.put('/:id', upload.array('images', 5), async (req, res) => {
 });
 
 // DELETE désactiver un projet
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
   try {
     const project = await Project.findByIdAndUpdate(
       req.params.id,
@@ -129,7 +148,8 @@ router.delete('/:id', async (req, res) => {
 
     res.json({ message: 'Projet désactivé', project });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error(error);
+    res.status(500).json({ error: 'Erreur serveur' });
   }
 });
 
@@ -158,7 +178,8 @@ router.get('/:id/stats', async (req, res) => {
         : 0
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error(error);
+    res.status(500).json({ error: 'Erreur serveur' });
   }
 });
 

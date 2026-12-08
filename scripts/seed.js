@@ -17,6 +17,10 @@ const seedProjects = [
 ];
 
 async function seed() {
+  if (!process.argv.includes('--force')) {
+    console.error('⚠️  Ce script SUPPRIME tous les projets. Relancez avec : npm run seed -- --force');
+    process.exit(1);
+  }
   try {
     await mongoose.connect(process.env.MONGODB_URI);
     console.log('✅ Connexion MongoDB établie');
